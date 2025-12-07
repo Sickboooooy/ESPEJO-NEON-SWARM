@@ -1,0 +1,7 @@
+{
+  "name": "Copy of Copy of Copy of Copy of Espejo de Partículas Neón 4 SWARM",
+  "description": "Interactive particle system controlled by hand gestures via webcam.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

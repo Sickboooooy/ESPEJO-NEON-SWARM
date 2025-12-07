@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Espejo de Partículas Neón - Gesture Control V4</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- MediaPipe Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Courier New', Courier, monospace;
+        }
+
+        #canvas-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            transform: scaleX(-1); /* Mirror effect */
+        }
+
+        #input_video {
+            display: none;
+        }
+
+        /* --- UI LAYER --- */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            color: rgba(255, 255, 255, 0.8);
+            pointer-events: none;
+            mix-blend-mode: difference;
+        }
+
+        /* --- HUD PANEL --- */
+        #hud-panel {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 250px;
+            background: rgba(0, 10, 20, 0.85);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            border-left: 4px solid #0ff;
+            padding: 15px;
+            z-index: 20;
+            color: #0ff;
+            font-size: 12px;
+            backdrop-filter: blur(4px);
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.1);
+            transition: all 0.3s ease;
+        }
+
+        #hud-panel h2 {
+            margin: 0 0 10px 0;
+            font-size: 14px;
+            border-bottom: 1px solid rgba(0, 255, 255, 0.2);
+            padding-bottom: 5px;
+            letter-spacing: 2px;
+            color: #fff;
+        }
+
+        .hud-section {
+            margin-bottom: 15px;
+        }
+
+        .hud-label {
+            display: block;
+            margin-bottom: 5px;
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 10px;
+            text-transform: uppercase;
+        }
+
+        /* Buttons */
+        .btn-group {
+            display: flex;
+            gap: 5px;
+        }
+        
+        .theme-btn {
+            flex: 1;
+            padding: 5px;
+            background: rgba(0,0,0,0.5);
+            border: 1px solid #333;
+            color: #aaa;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 10px;
+            transition: all 0.2s;
+        }
+        
+        .theme-btn:hover { background: rgba(0, 255, 255, 0.1); color: #fff; }
+        .theme-btn.active { background: rgba(0, 255, 255, 0.3); border-color: #0ff; color: #fff; }
+
+        /* Sliders */
+        input[type=range] {
+            width: 100%;
+            background: transparent;
+            -webkit-appearance: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 12px;
+            width: 12px;
+            border-radius: 0;
+            background: #0ff;
+            cursor: pointer;
+            margin-top: -5px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 2px;
+            background: rgba(0, 255, 255, 0.3);
+        }
+
+        /* Glitch Button (Indicator) */
+        #glitch-indicator {
+            width: 100%;
+            padding: 10px;
+            background: rgba(255, 0, 50, 0.1);
+            border: 1px solid rgba(255, 0, 50, 0.5);
+            color: #ff3333;
+            font-weight: bold;
+            letter-spacing: 2px;
+            text-align: center;
+            text-transform: uppercase;
+            font-family: inherit;
+            transition: 0.2s;
+            pointer-events: none; /* Make it just an indicator */
+        }
+        
+        #glitch-indicator.active {
+            background: #ff0033;
+            color: #000;
+            border-color: #ff0033;
+            box-shadow: 0 0 20px rgba(255, 0, 50, 0.6);
+            transform: scale(1.02);
+        }
+
+        /* Loading Screen */
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: #0ff;
+            z-index: 50;
+            flex-direction: column;
+            transition: opacity 0.5s ease;
+        }
+
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 3px solid rgba(0, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top-color: #0ff;
+            animation: spin 1s ease-in-out infinite;
+            margin-bottom: 20px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Loading Screen -->
+    <div id="loading" class="loading-overlay">
+        <div class="spinner"></div>
+        <p class="text-xl tracking-widest text-center">INITIALIZING SYSTEM...</p>
+        <p class="text-sm mt-2 text-gray-500">Permite el acceso a la cámara</p>
+    </div>
+
+    <!-- Main Container -->
+    <div id="canvas-container">
+        <!-- Input Video (Hidden) -->
+        <video id="input_video" playsinline></video>
+        
+        <!-- Output Canvas -->
+        <canvas id="output_canvas"></canvas>
+        
+        <!-- Info Overlay (Left) -->
+        <div id="ui-layer">
+            <h1 class="text-2xl font-bold text-cyan-400 drop-shadow-[0_0_10px_rgba(0,255,255,0.8)]">NEON SWARM V4</h1>
+            <p class="text-xs mt-1 text-gray-300">GESTURES: Open Hand = Attract | Fist = GLITCH</p>
+            <div id="status" class="text-xs text-gray-500 mt-2">Estado: Inicializando...</div>
+            <div id="gesture-status" class="text-xs text-cyan-300 mt-1 uppercase font-bold tracking-wider">NO HAND DETECTED</div>
+            <div id="fps" class="text-xs text-yellow-600 mt-1">FPS: 0</div>
+            <div id="count-display" class="text-xs text-cyan-700 mt-1">PARTICLES: 500</div>
+        </div>
+
+        <!-- HUD Panel (Right) -->
+        <div id="hud-panel">
+            <h2>SYSTEM CONTROLS</h2>
+            
+            <div class="hud-section">
+                <span class="hud-label">CHROMATIC ABERRATION</span>
+                <div class="btn-group">
+                    <button class="theme-btn active" onclick="setTheme('default', this)">CYAN</button>
+                    <button class="theme-btn" onclick="setTheme('matrix', this)">MATRIX</button>
+                    <button class="theme-btn" onclick="setTheme('inferno', this)">INFERNO</button>
+                </div>
+            </div>
+
+            <div class="hud-section">
+                <span class="hud-label">DENSITY: <span id="density-val">500</span></span>
+                <input type="range" min="100" max="1500" value="500" step="50" oninput="updateDensity(this.value)">
+            </div>
+
+            <div class="hud-section">
+                <span class="hud-label">MATTER SIZE: <span id="size-val">100%</span></span>
+                <input type="range" min="0.8" max="1.2" value="1.0" step="0.05" oninput="updateSize(this.value)">
+            </div>
+
+            <div class="hud-section" style="margin-bottom: 0;">
+                <div id="glitch-indicator">GLITCH MODE OFF</div>
+                <div class="text-[9px] text-gray-500 text-center mt-1">CLOSE FIST TO ACTIVATE</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Configuration ---
+        const CONFIG = {
+            particleCount: 500,
+            colors: ['#00FFFF', '#D900FF', '#0051FF', '#CCFFFF'], // Default
+            baseSpeed: 0.8,
+            attractionStrength: 0.08, 
+            friction: 0.94,           
+            separationRadius: 25,     
+            separationForce: 0.08,    
+            swarmRadius: 40,          
+            trailStrength: 0.18,
+            sizeMultiplier: 1.0,
+            glitchMode: false
+        };
+
+        const THEMES = {
+            default: ['#00FFFF', '#D900FF', '#0051FF', '#CCFFFF'],
+            matrix:  ['#00FF00', '#003300', '#CCFFCC', '#33FF33'],
+            inferno: ['#FF0000', '#FF4500', '#FFA500', '#FFFF00']
+        };
+
+        // --- Global Variables ---
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const loadingScreen = document.getElementById('loading');
+        const statusElement = document.getElementById('status');
+        const gestureStatusElement = document.getElementById('gesture-status');
+        const fpsElement = document.getElementById('fps');
+        const countDisplay = document.getElementById('count-display');
+        const glitchIndicator = document.getElementById('glitch-indicator');
+
+        let particles = [];
+        let mouseX = -1000;
+        let mouseY = -1000;
+        let isTracking = false;
+        let canvasWidth = window.innerWidth;
+        let canvasHeight = window.innerHeight;
+        let lastTime = 0;
+        let frameCount = 0;
+
+        // --- UI Functions ---
+        function setTheme(themeName, btn) {
+            CONFIG.colors = THEMES[themeName];
+            // Update UI buttons
+            document.querySelectorAll('.theme-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            
+            // Immediately update existing particles randomly from new palette
+            particles.forEach(p => {
+                p.color = CONFIG.colors[Math.floor(Math.random() * CONFIG.colors.length)];
+            });
+        }
+
+        function updateDensity(val) {
+            const newCount = parseInt(val);
+            document.getElementById('density-val').innerText = newCount;
+            CONFIG.particleCount = newCount;
+            countDisplay.innerText = `PARTICLES: ${newCount}`;
+
+            const currentCount = particles.length;
+            if (newCount > currentCount) {
+                // Add particles
+                for (let i = 0; i < newCount - currentCount; i++) {
+                    particles.push(new Particle(particles.length + i));
+                }
+            } else if (newCount < currentCount) {
+                // Remove particles
+                particles.splice(newCount);
+            }
+        }
+
+        function updateSize(val) {
+            CONFIG.sizeMultiplier = parseFloat(val);
+            document.getElementById('size-val').innerText = Math.round(CONFIG.sizeMultiplier * 100) + "%";
+        }
+
+        function setGlitchState(isActive) {
+            if (CONFIG.glitchMode === isActive) return; // No change
+            
+            CONFIG.glitchMode = isActive;
+            
+            if (isActive) {
+                glitchIndicator.classList.add('active');
+                glitchIndicator.innerText = "SYSTEM ERROR";
+                gestureStatusElement.innerText = "GESTURE: FIST (CHAOS)";
+                gestureStatusElement.style.color = "#ff3333";
+            } else {
+                glitchIndicator.classList.remove('active');
+                glitchIndicator.innerText = "GLITCH MODE OFF";
+                gestureStatusElement.innerText = "GESTURE: OPEN HAND (FLOW)";
+                gestureStatusElement.style.color = "#00ffff";
+            }
+        }
+
+        // --- Particle Class ---
+        class Particle {
+            constructor(id) {
+                this.id = id; 
+                this.reset();
+                this.x = Math.random() * canvasWidth;
+                this.y = Math.random() * canvasHeight;
+            }
+
+            reset() {
+                this.x = Math.random() * canvasWidth;
+                this.y = Math.random() * canvasHeight;
+                this.vx = (Math.random() - 0.5) * 2;
+                this.vy = (Math.random() - 0.5) * 2;
+                this.baseRadius = Math.random() * 2.5 + 0.5;
+                this.color = CONFIG.colors[Math.floor(Math.random() * CONFIG.colors.length)];
+                
+                const angle = Math.random() * Math.PI * 2;
+                const dist = Math.random() * CONFIG.swarmRadius;
+                this.offsetX = Math.cos(angle) * dist;
+                this.offsetY = Math.sin(angle) * dist;
+                this.noiseOffset = Math.random() * 1000; 
+            }
+
+            update(targetX, targetY, active, allParticles) {
+                
+                if (CONFIG.glitchMode) {
+                    // GLITCH PHYSICS: Chaos, high speed, ignore target
+                    this.vx += (Math.random() - 0.5) * 4; 
+                    this.vy += (Math.random() - 0.5) * 4;
+                    this.x += this.vx;
+                    this.y += this.vy;
+                    
+                    // Bounce hard off walls
+                    if (this.x < 0 || this.x > canvasWidth) this.vx *= -1;
+                    if (this.y < 0 || this.y > canvasHeight) this.vy *= -1;
+                    return; // Skip normal physics
+                }
+
+                // Normal Physics
+                const time = frameCount * 0.01;
+                const noiseX = Math.sin(time + this.noiseOffset) * 0.05;
+                const noiseY = Math.cos(time + this.noiseOffset * 0.5) * 0.05;
+                this.vx += noiseX;
+                this.vy += noiseY;
+
+                if (active) {
+                    const destX = targetX + this.offsetX;
+                    const destY = targetY + this.offsetY;
+                    const dx = destX - this.x;
+                    const dy = destY - this.y;
+                    this.vx += dx * CONFIG.attractionStrength * 0.1;
+                    this.vy += dy * CONFIG.attractionStrength * 0.1;
+                } else {
+                    if (this.x < 0) this.x = canvasWidth;
+                    if (this.x > canvasWidth) this.x = 0;
+                    if (this.y < 0) this.y = canvasHeight;
+                    if (this.y > canvasHeight) this.y = 0;
+                }
+
+                if (active) {
+                    // Swarm Separation Optimization
+                    const checkLimit = 20; 
+                    let checks = 0;
+                    const startIndex = Math.floor(Math.random() * allParticles.length);
+
+                    for (let i = 0; i < allParticles.length; i++) {
+                        if (checks > checkLimit) break;
+                        const idx = (startIndex + i) % allParticles.length;
+                        const other = allParticles[idx];
+                        
+                        if (other === this) continue;
+
+                        const dx = this.x - other.x;
+                        const dy = this.y - other.y;
+                        const distSq = dx*dx + dy*dy;
+                        const minDistSq = CONFIG.separationRadius * CONFIG.separationRadius;
+
+                        if (distSq < minDistSq && distSq > 0) {
+                            checks++;
+                            const dist = Math.sqrt(distSq);
+                            const force = (CONFIG.separationRadius - dist) / CONFIG.separationRadius;
+                            const pushX = (dx / dist) * force * CONFIG.separationForce;
+                            const pushY = (dy / dist) * force * CONFIG.separationForce;
+                            this.vx += pushX;
+                            this.vy += pushY;
+                        }
+                    }
+                }
+
+                this.vx *= CONFIG.friction;
+                this.vy *= CONFIG.friction;
+
+                const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+                const maxSpeed = active ? 15 : 2;
+                if (speed > maxSpeed) {
+                    this.vx = (this.vx / speed) * maxSpeed;
+                    this.vy = (this.vy / speed) * maxSpeed;
+                }
+
+                this.x += this.vx;
+                this.y += this.vy;
+            }
+
+            draw(ctx) {
+                ctx.beginPath();
+                // Apply size multiplier
+                let r = this.baseRadius * CONFIG.sizeMultiplier;
+                
+                // Randomly flicker size during glitch
+                if (CONFIG.glitchMode && Math.random() > 0.5) r *= 2.5; 
+
+                ctx.arc(this.x, this.y, r, 0, Math.PI * 2);
+                
+                if (CONFIG.glitchMode) {
+                    // Glitch colors (White/Red strobe)
+                    ctx.fillStyle = Math.random() > 0.3 ? '#FFF' : '#F00';
+                } else {
+                    ctx.fillStyle = this.color;
+                }
+                ctx.fill();
+            }
+        }
+
+        // --- Initialization ---
+        function initParticles() {
+            particles = [];
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                particles.push(new Particle(i));
+            }
+        }
+
+        function resizeCanvas() {
+            canvasWidth = window.innerWidth;
+            canvasHeight = window.innerHeight;
+            canvasElement.width = canvasWidth;
+            canvasElement.height = canvasHeight;
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+        initParticles();
+
+        // --- Render Loop ---
+        function animate(timestamp) {
+            frameCount++;
+            
+            if (timestamp - lastTime > 1000) {
+                const fps = Math.round(1000 / (timestamp - lastTime) * 60);
+                fpsElement.innerText = `FPS: ${Math.min(fps, 60)}`;
+                lastTime = timestamp;
+            }
+
+            // Background / Trail logic
+            if (CONFIG.glitchMode && Math.random() > 0.8) {
+                // Red flash background
+                canvasCtx.fillStyle = 'rgba(20, 0, 0, 0.2)';
+            } else {
+                canvasCtx.fillStyle = `rgba(5, 5, 5, ${CONFIG.trailStrength})`;
+            }
+            
+            canvasCtx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+            // Additive Blending
+            canvasCtx.globalCompositeOperation = CONFIG.glitchMode ? 'source-over' : 'lighter';
+
+            // Glitch visual artifact (Screen tearing)
+            if (CONFIG.glitchMode && Math.random() > 0.7) {
+                 const shift = (Math.random() - 0.5) * 80;
+                 const sliceY = Math.random() * canvasHeight;
+                 const sliceHeight = Math.random() * 50;
+                 // Shift a slice of the canvas
+                 canvasCtx.drawImage(canvasElement, 0, sliceY, canvasWidth, sliceHeight, shift, sliceY, canvasWidth, sliceHeight);
+            }
+
+            for (let i = 0; i < particles.length; i++) {
+                particles[i].update(mouseX, mouseY, isTracking, particles);
+                particles[i].draw(canvasCtx);
+            }
+
+            canvasCtx.globalCompositeOperation = 'source-over';
+
+            if (isTracking && !CONFIG.glitchMode) {
+                const gradient = canvasCtx.createRadialGradient(mouseX, mouseY, 0, mouseX, mouseY, 60);
+                gradient.addColorStop(0, 'rgba(0, 255, 255, 0.15)');
+                gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                canvasCtx.fillStyle = gradient;
+                canvasCtx.beginPath();
+                canvasCtx.arc(mouseX, mouseY, 60, 0, Math.PI*2);
+                canvasCtx.fill();
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        // --- Gesture Detection Logic ---
+        function isFist(landmarks) {
+            // Landmarks: 0=Wrist, 
+            // Tips: 8(Index), 12(Middle), 16(Ring), 20(Pinky)
+            // PIPs (Knuckles/MiddleJoint): 6, 10, 14, 18
+            
+            const wrist = landmarks[0];
+            const fingerIndices = [8, 12, 16, 20];
+            const pipIndices = [6, 10, 14, 18];
+            
+            let foldedFingers = 0;
+
+            for (let i = 0; i < fingerIndices.length; i++) {
+                const tip = landmarks[fingerIndices[i]];
+                const pip = landmarks[pipIndices[i]];
+
+                // Calculate distance to wrist
+                const distTip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
+                const distPip = Math.hypot(pip.x - wrist.x, pip.y - wrist.y);
+
+                // If the tip is closer to wrist than the knuckle/PIP joint, it's likely folded
+                if (distTip < distPip) {
+                    foldedFingers++;
+                }
+            }
+
+            // Consider it a fist if 3 or more fingers are folded
+            return foldedFingers >= 3;
+        }
+
+        // --- MediaPipe Results ---
+        function onResults(results) {
+            if (loadingScreen.style.display !== 'none') {
+                loadingScreen.style.opacity = '0';
+                setTimeout(() => loadingScreen.style.display = 'none', 500);
+                statusElement.innerText = "Estado: Sistema Activo";
+                animate(0);
+            }
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hand = results.multiHandLandmarks[0];
+                const indexTip = hand[8];
+                
+                // Update tracker position
+                mouseX = indexTip.x * canvasWidth;
+                mouseY = indexTip.y * canvasHeight;
+                isTracking = true;
+
+                // Detect Gesture
+                if (isFist(hand)) {
+                    setGlitchState(true);
+                } else {
+                    setGlitchState(false);
+                }
+
+            } else {
+                isTracking = false;
+                mouseX = -1000;
+                mouseY = -1000;
+                setGlitchState(false);
+                gestureStatusElement.innerText = "NO HAND DETECTED";
+                gestureStatusElement.style.color = "#555";
+            }
+        }
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 640,
+            height: 480
+        });
+
+        camera.start().catch(err => {
+            console.error(err);
+            statusElement.innerText = "Error de Cámara";
+            loadingScreen.innerHTML = "<p style='color:red'>Acceso denegado a la cámara.</p>";
+        });
+
+    </script>
+</body>
+</html>
